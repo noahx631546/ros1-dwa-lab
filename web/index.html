@@ -1,0 +1,63 @@
+<!doctype html><html lang="zh"><meta charset=utf-8><meta name="viewport" content="width=device-width,initial-scale=1"><title>DWA 局部路径规划实验</title>
+<style>
+*{box-sizing:border-box}body{margin:4vh auto;padding:0 3%;max-width:1240px;background:#eef3f6;color:#173248;font:15px/1.65 "Microsoft Yahei",sans-serif}small{color:#087977;font:bold 13px monospace;letter-spacing:2px}h1{margin:5px 0 20px;font-size:30px}main{display:grid;grid-template-columns:1fr 310px;gap:18px}section,aside{background:white;border-radius:18px;padding:20px}canvas{width:100%;border-radius:10px}aside{display:grid;gap:12px}button,select{font:inherit;border:none;padding:9px 13px;border-radius:8px;background:#e8eff4;color:inherit;cursor:pointer}button:hover{filter:brightness(.95)}#run{background:#087977;color:white;flex:1}input{width:100%;accent-color:#087977}output{float:right;font-family:monospace}div{display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap}pre{background:#f1f6fa;padding:14px;font:14px/1.85 monospace;margin:0;border-radius:8px}p{color:#496477;font-size:14px}b{color:#087977}@media(max-width:850px){main{display:block}aside{margin-top:12px}}
+</style>
+<small>ROBOTICS LAB / DWA</small><h1>动态窗口法 · 局部路径规划</h1>
+<main><section><div><strong>二维导航地图　12 × 8 m</strong><b id="status"></b></div>
+<canvas id="map" width="1200" height="800"></canvas>
+<div><span style="color:#1467c2">━ 实际路径</span><span style="color:#64879c">━ 可行轨迹</span><span style="color:#c17200">━ 最优预测</span><span>◎ 目标</span></div>
+<p>每格 1 m。点击空白位置添加圆形障碍，点击障碍移除。编辑地图或调整参数后从起点重新规划。</p>
+</section><aside>
+<select id="scene"></select>
+<label>避障权重 k <output id="kv"></output><input id="k" type="range" min="0" max="1" step=".01" value=".32"></label>
+<label>预测时长 T <output id="tv"></output><input id="T" type="range" min=".5" max="4" step=".1" value="2"></label>
+<div><button id="run">开始</button><button id="one">单步</button><button id="reset">复位</button></div>
+<pre id="data"></pre>
+<div><select id="speed"><option value="1">1× 速度</option><option value="4">4× 速度</option><option value="10">10× 速度</option></select><button id="save">导出 CSV</button></div>
+</aside></main>
+<p>对照实验建议选用交错障碍，固定 T = 2 s，依次测试 k = 0、0.32、0.70。观察小车能否绕开第一个障碍，并比较最小净距与耗时。仿真在进入目标半径 0.25 m 时结束，最长 60 s。</p>
+<script src="dwa.js"></script><script>
+const el=id=>document.getElementById(id),c=el('map'),g=c.getContext('2d'),scene=el('scene'),original=structuredClone(maps);
+maps.forEach(([name],i)=>scene.add(new Option(name,i)));scene.value=1;
+let a,timer;
+function line(arr,color,w){
+ g.beginPath();for(const p of arr)g.lineTo(p.x*100,800-p.y*100);g.lineWidth=w;g.strokeStyle=color;g.stroke()
+}
+function dot(x,y,r,color){
+ g.beginPath();g.arc(x*100,800-y*100,r*100,0,7);g.fillStyle=color;g.fill()
+}
+const f=n=>n.toFixed(2);
+function draw(){
+ g.fillStyle='#f3f8fa';g.fillRect(0,0,1200,800);
+ for(let i=0;i<=12;i++)line([{x:i,y:0},{x:i,y:8}],'#d6e3ec',1.8);
+ for(let i=0;i<=8;i++)line([{x:0,y:i},{x:12,y:i}],'#d6e3ec',1.8);
+ for(let [x,y,r] of a.obs){dot(x,y,r+.31,'#dfe5eb');dot(x,y,r,'#385268')}
+ dot(1,4,.11,'#1467c2');dot(11,4,.25,'#0a957d');dot(11,4,.16,'white');dot(11,4,.07,'#0a957d');
+ const p=a.p,live=a.status=='运行中';
+ if(live){for(let u of a.paths)line(u.path,'#6898b137',2);if(a.best)line(a.best.path,'#ef960d',7)}
+ line(a.history,'#1467c2',6);dot(p.x,p.y,R,'#123552');
+ g.save();g.translate(p.x*100,800-p.y*100);g.rotate(-p.h);g.fillStyle='white';g.beginPath();g.moveTo(18,0);g.lineTo(-11,-12);g.lineTo(-6,0);g.lineTo(-11,12);g.fill();g.restore();
+ el('status').textContent=(live&&!timer?'已暂停':a.status)+' · '+a.history.at(-1).t.toFixed(1)+' s';
+ el('run').textContent=timer?'暂停':live?'开始':'重新开始';
+ el('kv').textContent=f(a.k);el('tv').textContent=a.T.toFixed(1)+' s';
+ const range=u=>f(u[0])+' ~ '+f(Math.max(...u));
+ el('data').textContent=['线速度     '+f(p.v)+' m/s','角速度     '+f(p.w)+' rad/s','目标距离   '+f(distance(p))+' m','路程       '+f(a.s)+' m','最小净距   '+f(a.min)+' m','',...(live?['速度窗口   '+range(a.vs),'角速窗口   '+range(a.ws),'可行轨迹   '+a.paths.length+' / '+a.vs.length*a.ws.length]:['实验结束'])].join('\n')
+}
+function pause(){clearInterval(timer);timer=null}
+function reset(){pause();a=create(+scene.value,+el('k').value,+el('T').value);draw()}
+function tick(){step(a);if(a.status!='运行中')pause();draw()}
+function play(){pause();timer=setInterval(tick,100/+el('speed').value);draw()}
+el('run').onclick=()=>{if(timer){pause();draw()}else{if(a.status!='运行中')reset();play()}};
+el('speed').onchange=()=>{if(timer)play()};
+el('one').onclick=()=>{pause();tick()};
+el('reset').onclick=el('k').oninput=el('T').oninput=reset;
+scene.onchange=()=>{maps[+scene.value][1]=structuredClone(original[+scene.value][1]);reset()};
+c.onclick=e=>{
+ const x=e.offsetX*12/c.clientWidth,y=8-e.offsetY*8/c.clientHeight;
+ const i=a.obs.findIndex(([u,v,r])=>Math.hypot(u-x,v-y)<=r);
+ if(i>=0)a.obs.splice(i,1);else if(Math.min(Math.hypot(x-1,y-4),Math.hypot(x-11,y-4))>1)a.obs.push([x,y,.45]);
+ reset()
+};
+el('save').onclick=()=>{let link=document.createElement('a');link.href=URL.createObjectURL(new Blob([csv(a)]));link.download='DWA_'+a.id+'_k'+a.k+'_T'+a.T+'.csv';link.click();setTimeout(()=>URL.revokeObjectURL(link.href),1000)};
+reset()
+</script></html>
